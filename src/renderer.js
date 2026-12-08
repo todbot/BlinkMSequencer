@@ -107,6 +107,8 @@ function scrubTo(clientX) {
 // ── Timeline interaction ──────────────────────────────────────────────────────
 
 function onSliceDown(e, i) {
+  // preventDefault() below keeps focus in text fields, which then eat copy & paste
+  document.activeElement?.blur();
   if (e.metaKey || e.ctrlKey) {
     // Cmd/Ctrl+click: toggle individual slice
     selected.has(i) ? selected.delete(i) : selected.add(i);
@@ -276,13 +278,15 @@ async function doDownload() {
 // duration is in BlinkM ticks (1=3s, 18=30s, 72=120s)
 
 async function doSave() {
-  await window.linkm.save({ version: 1, duration, loop: isLoop, colors: sliceColors });
+  const result = await window.linkm.save({ version: 1, duration, loop: isLoop, colors: sliceColors });
+  if (!result.ok) alert('Save failed: ' + result.error);
 }
 
 async function doOpen() {
   const result = await window.linkm.open();
-  if (!result.ok) return;
-  const { data } = result;
+  if (!result.ok) { alert('Open failed: ' + result.error); return; }
+  const data = result.value;
+  if (!data) return;   // cancelled
   if (!Array.isArray(data.colors) || data.colors.length !== NUM_SLICES) {
     alert('Invalid sequence file.');
     return;
@@ -356,11 +360,15 @@ function undoSlices() {
   }
 }
 
-window.linkm.onEditAction(action => {
-  if (action === 'copy')  copySlices();
-  if (action === 'cut')   cutSlices();
-  if (action === 'paste') pasteSlices();
-  if (action === 'undo')  undoSlices();
+const editActions = { c: copySlices, x: cutSlices, v: pasteSlices, z: undoSlices };
+
+document.addEventListener('keydown', e => {
+  const action = editActions[e.key.toLowerCase()];
+  if (!action || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+  // let text fields have normal copy & paste
+  if (e.target.matches('input[type="text"], input[type="number"]')) return;
+  e.preventDefault();
+  action();
 });
 
 // ── Connection ────────────────────────────────────────────────────────────────
@@ -415,7 +423,7 @@ speedSelect.addEventListener('change', () => {
   if (isConnected) window.linkm.preparePreview(duration);
 });
 
-// Push events from main process (only 'disconnected' — fired when device errors/unplugs)
+// Push events from Rust (only 'disconnected' — fired when device errors/unplugs)
 window.linkm.onStatus(state => {
   if (state === 'disconnected') {
     isConnected = false;
@@ -424,7 +432,7 @@ window.linkm.onStatus(state => {
   }
 });
 
-window.linkm.onBurnProgress((cur, _tot) => {
+window.linkm.onBurnProgress(cur => {
   overlayProg.value = cur;
 });
 

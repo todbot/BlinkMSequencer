@@ -1,0 +1,186 @@
+name: Build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: 'Sign (and notarize) macOS & Windows builds'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Upload to this existing release tag (blank = no upload)'
+        type: string
+        default: ''
+
+env:
+  CARGO_TERM_COLOR: always
+  SIGN: ${{ github.event_name == 'release' || inputs.sign }}
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            runner: macos-26
+            args: --target universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: windows
+            runner: windows-latest
+          - name: linux
+            runner: ubuntu-24.04
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libudev-dev \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            patchelf
+
+      # Tauri only signs on Windows via bundle.windows.signCommand
+      - name: Set up Azure Trusted Signing
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        shell: pwsh
+        env:
+          ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERT_PROFILE }}
+        run: |
+          $tmp = $env:RUNNER_TEMP -replace '\\', '/'
+
+          nuget install Microsoft.Trusted.Signing.Client `
+            -Version 1.0.60 -OutputDirectory "$tmp/tsc" -NonInteractive
+          $dlib = Get-ChildItem "$tmp/tsc" -Recurse -Filter Azure.CodeSigning.Dlib.dll |
+            Where-Object FullName -match 'x64' | Select-Object -First 1
+          if (-not $dlib) { throw "Azure.CodeSigning.Dlib.dll not found" }
+
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe"
+          $signtool = Get-ChildItem $kits |
+            Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $signtool.DirectoryName >> $env:GITHUB_PATH
+
+          @{
+            Endpoint               = $env:ENDPOINT
+            CodeSigningAccountName = $env:ACCOUNT
+            CertificateProfileName = $env:PROFILE_NAME
+          } | ConvertTo-Json | Set-Content "$tmp/signing-metadata.json"
+
+          $signCommand = @{
+            cmd  = 'signtool'
+            args = @(
+              'sign', '/v', '/debug', '/fd', 'SHA256',
+              '/tr', 'http://timestamp.acs.microsoft.com', '/td', 'SHA256',
+              '/dlib', ($dlib.FullName -replace '\\', '/'),
+              '/dmdf', "$tmp/signing-metadata.json",
+              '%1'
+            )
+          }
+          @{ bundle = @{ windows = @{ signCommand = $signCommand } } } |
+            ConvertTo-Json -Depth 5 | Set-Content "$tmp/sign.conf.json"
+          "SIGN_ARGS=--config $tmp/sign.conf.json" >> $env:GITHUB_ENV
+
+      - name: Build
+        env:
+          MATRIX_ARGS: ${{ matrix.args }}
+          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          [ "$SIGN" = true ] || SIGN_ARGS=--no-sign
+          npx tauri build $MATRIX_ARGS $SIGN_ARGS -- --locked
+
+      # Tauri hides signtool's output when it fails, so do it again to see why
+      - name: Show Windows signing errors
+        if: failure() && runner.os == 'Windows' && env.SIGN_ARGS != ''
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          $conf = Get-Content "$env:RUNNER_TEMP/sign.conf.json" | ConvertFrom-Json
+          $signArgs = $conf.bundle.windows.signCommand.args -replace
+            '%1', 'src-tauri/target/release/blinkm-sequencer.exe'
+          signtool @signArgs
+
+      - name: Verify macOS signing & notarization
+        if: runner.os == 'macOS' && env.SIGN == 'true'
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle
+          codesign --verify --deep --strict --verbose=2 macos/*.app
+          xcrun stapler validate macos/*.app
+          spctl --assess --type execute --verbose=2 macos/*.app
+          codesign --verify --verbose=2 dmg/*.dmg
+
+      # Install it, so the app & uninstaller inside get checked too
+      - name: Verify Windows signing
+        if: runner.os == 'Windows' && env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $installed = @(Get-ChildItem "$env:LOCALAPPDATA/BlinkMSequencer/*.exe")
+          if ($installed.Count -lt 2) { throw "app or uninstaller not found" }
+          $sigs = @($setup) + $installed | Get-AuthenticodeSignature
+          $sigs | Format-List Path, Status, SignerCertificate
+          if ($sigs | Where-Object Status -ne 'Valid') { throw "found unsigned files" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BlinkMSequencer-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/**/bundle/dmg/*.dmg
+            src-tauri/target/**/bundle/nsis/*-setup.exe
+            src-tauri/target/**/bundle/deb/*.deb
+            src-tauri/target/**/bundle/rpm/*.rpm
+            src-tauri/target/**/bundle/appimage/*.AppImage
+
+      - name: Upload to release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find src-tauri/target -type f -path '*/bundle/*' \
+            \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.deb' \
+               -o -name '*.rpm' -o -name '*.AppImage' \) \
+            -exec gh release upload "$RELEASE_TAG" --clobber {} +

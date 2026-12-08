@@ -1,0 +1,2 @@
+# LinkM USB HID adapter: let the logged-in user open it
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="4110", TAG+="uaccess"
