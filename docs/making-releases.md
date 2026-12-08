@@ -4,7 +4,7 @@
    `cargo check` there to update `Cargo.lock`, then commit and push
 2. Publish a GitHub release
 
-The [Build workflow](.github/workflows/build.yml) then builds for macOS
+The [Build workflow](../.github/workflows/build.yml) then builds for macOS
 (universal), Windows, and Linux, signs the macOS and Windows builds, and
 attaches the installers to the release. The build fails if the signatures
 aren't valid.

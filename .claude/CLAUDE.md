@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A Tauri v2 desktop app for sequencing BlinkM LED colors via a LinkM USB HID
 adapter. Single track, single BlinkM. Replaced an earlier Electron version
 (see git history), which replaced the Processing (Java) original. The user does
-git commits manually. See `README.md` for file layout and release process.
+git commits manually. See `README.md` for file layout and
+`docs/making-releases.md` for the release process.
 
 ### Build & Run
 
@@ -84,3 +85,6 @@ Sourced from `~/projects/blinkm/linkM/c_host/linkm-lib.c` and `hiddata.c` — al
 - Windows signing only happens via `bundle.windows.signCommand`, with `%1` in
   its args. There's no env var for it. CI generates that config
 - CI builds unsigned w/ `tauri build --no-sign`
+- Tod's npm config has a 15-day cooldown on new packages (`min-release-age`).
+  If `npm install` fails with `ETARGET`, use an older version, don't bypass it.
+  Keep the Tauri crates on the same minor version as `@tauri-apps/cli`
