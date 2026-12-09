@@ -402,6 +402,9 @@ async function connect(btn) {
     setConnStatus('connected', `${r.value} connected`);
     btn.textContent = 'Disconnect';
     btn.disabled = false;
+    // BlinkM plays its boot script on power-up, which would override our colors
+    await window.blinkm.preparePreview(duration);
+    showColor(ledTarg);
   } else {
     setDisconnected();
     alert('Connect failed: ' + r.error +
