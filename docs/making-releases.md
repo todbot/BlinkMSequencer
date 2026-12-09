@@ -1,7 +1,8 @@
 ## Making a release
 
 1. Bump `version` in `src-tauri/Cargo.toml` (it's the only place), run
-   `cargo check` there to update `Cargo.lock`, then commit and push
+   `cd src-tauri && cargo check` to update `Cargo.lock`, then commit and
+   push
 2. Publish a GitHub release
 
 The [Build workflow](../.github/workflows/build.yml) then builds for macOS
