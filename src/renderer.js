@@ -120,8 +120,9 @@ function onSliceDown(e, i) {
     selected.add(i);
     isDragging = true;
     dragAnchor = i;
-    const { r, g, b } = sliceColors[i];
-    colorChooser.sync(r, g, b);
+    const c = sliceColors[i];
+    colorChooser.sync(c.r, c.g, c.b);
+    showColor(c);
   }
   refreshSelected();
   e.preventDefault();
@@ -150,8 +151,15 @@ function applyColor(r, g, b) {
     sliceColors[i] = { r, g, b };
     setCellBg(cellEl(i), { r, g, b });
   });
-  setLedTarget(r, g, b);
-  if (isConnected) window.blinkm.sendColor(r, g, b);
+  showColor({ r, g, b });
+}
+
+// Preview is a virtual BlinkM, so it and the real one always change together
+function showColor(c) {
+  setLedTarget(c.r, c.g, c.b);
+  if (!isConnected) return;
+  const isUnset = c.r === DEFAULT_RGB.r && c.g === DEFAULT_RGB.g && c.b === DEFAULT_RGB.b;
+  window.blinkm.sendColor(isUnset ? 0 : c.r, isUnset ? 0 : c.g, isUnset ? 0 : c.b);
 }
 
 // ── LED preview fade (mirrors ColorPreview.pde's ColorFader) ──────────────────
@@ -213,15 +221,11 @@ function scheduleFrame() {
     positionPlayhead(progress);
 
     const idx = Math.min(NUM_SLICES - 1, Math.floor(progress * NUM_SLICES));
-    const c   = sliceColors[idx];
-    setLedTarget(c.r, c.g, c.b);
     if (idx !== lastPlayIdx) {
       lastPlayIdx = idx;
+      const c = sliceColors[idx];
       colorChooser.sync(c.r, c.g, c.b);
-      const isUnset = c.r === DEFAULT_RGB.r && c.g === DEFAULT_RGB.g && c.b === DEFAULT_RGB.b;
-      if (isConnected) {
-        window.blinkm.sendColor(isUnset ? 0 : c.r, isUnset ? 0 : c.g, isUnset ? 0 : c.b);
-      }
+      showColor(c);
     }
 
     scheduleFrame();
@@ -349,6 +353,7 @@ function pasteSlices() {
     setCellBg(cellEl(i), c);
   }
   colorChooser.sync(clipboard[0].r, clipboard[0].g, clipboard[0].b);
+  showColor(clipboard[0]);
 }
 
 function undoSlices() {
@@ -360,6 +365,7 @@ function undoSlices() {
   if (indices.length) {
     const c = sliceColors[indices[0]];
     colorChooser.sync(c.r, c.g, c.b);
+    showColor(c);
   }
 }
 
