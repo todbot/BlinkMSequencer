@@ -16,7 +16,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  SIGN: ${{ github.event_name == 'release' || inputs.sign }}
+  # Not SIGN: linuxdeploy's AppImage plugin reads that and tries to GPG sign
+  CODESIGN: ${{ github.event_name == 'release' || inputs.sign }}
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
 
 jobs:
@@ -74,7 +75,7 @@ jobs:
 
       # Tauri only signs on Windows via bundle.windows.signCommand
       - name: Set up Azure Trusted Signing
-        if: runner.os == 'Windows' && env.SIGN == 'true'
+        if: runner.os == 'Windows' && env.CODESIGN == 'true'
         shell: pwsh
         env:
           ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
@@ -127,7 +128,7 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
         run: |
-          [ "$SIGN" = true ] || SIGN_ARGS=--no-sign
+          [ "$CODESIGN" = true ] || SIGN_ARGS=--no-sign
           npx tauri build $MATRIX_ARGS $SIGN_ARGS -- --locked
 
       # Tauri hides signtool's output when it fails, so do it again to see why
@@ -145,7 +146,7 @@ jobs:
           signtool @signArgs
 
       - name: Verify macOS signing & notarization
-        if: runner.os == 'macOS' && env.SIGN == 'true'
+        if: runner.os == 'macOS' && env.CODESIGN == 'true'
         run: |
           cd src-tauri/target/universal-apple-darwin/release/bundle
           codesign --verify --deep --strict --verbose=2 macos/*.app
@@ -155,7 +156,7 @@ jobs:
 
       # Install it, so the app & uninstaller inside get checked too
       - name: Verify Windows signing
-        if: runner.os == 'Windows' && env.SIGN == 'true'
+        if: runner.os == 'Windows' && env.CODESIGN == 'true'
         shell: pwsh
         run: |
           $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
