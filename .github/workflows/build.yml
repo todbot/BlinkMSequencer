@@ -34,8 +34,6 @@ jobs:
             runner: windows-latest
           - name: linux
             runner: ubuntu-24.04
-            # TODO: remove once AppImage builds. Shows linuxdeploy's errors
-            args: --verbose
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
