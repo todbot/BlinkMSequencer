@@ -30,6 +30,7 @@
     save:           (data)                => call('seq_save', { data }),
     open:           ()                    => call('seq_open'),
     appVersion:     ()                    => window.__TAURI__.app.getVersion(),
+    openWebsite:    ()                    => call('open_website'),
 
     onStatus:       (fn) => listen('blinkm-status',        e => fn(e.payload)),
     onBurnProgress: (fn) => listen('blinkm-burn-progress', e => fn(e.payload)),

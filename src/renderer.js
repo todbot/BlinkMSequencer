@@ -456,6 +456,10 @@ downloadBtn.addEventListener('click', doDownload);
 openBtn.addEventListener('click',     doOpen);
 saveBtn.addEventListener('click',     doSave);
 overlayOk.addEventListener('click',   () => overlay.classList.add('hidden'));
+document.getElementById('website-link').addEventListener('click', e => {
+  e.preventDefault();
+  window.blinkm.openWebsite();
+});
 linkmBtn.addEventListener('click',    () => { if (isConnected) disconnect(); else connect(linkmBtn); });
 serialBtn.addEventListener('click',   () => { if (isConnected) disconnect(); else connect(serialBtn); });
 

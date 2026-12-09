@@ -21,6 +21,8 @@ use tauri_plugin_dialog::DialogExt;
 
 const NUM_SLICES: u8 = 48;
 
+const WEBSITE: &str = "https://blinkm.thingm.com";
+
 // (ticks, fadeSpeed) for durations 3s, 30s, 120s. From BlinkMComm.pde
 const FADE_SPEEDS: [(u8, u8); 3] = [(1, 100), (18, 25), (72, 5)];
 
@@ -285,6 +287,12 @@ async fn seq_open(app: AppHandle) -> CmdResult<Option<Value>> {
     Ok(Some(data))
 }
 
+// In the system browser, not the app's webview
+#[tauri::command]
+fn open_website() -> CmdResult {
+    open::that_detached(WEBSITE).map_err(|e| e.to_string())
+}
+
 fn main() {
     // WebKitGTK 2.52 can crash under native Wayland. Must be set before GTK inits
     #[cfg(target_os = "linux")]
@@ -307,6 +315,7 @@ fn main() {
             blinkm_download,
             seq_save,
             seq_open,
+            open_website,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
