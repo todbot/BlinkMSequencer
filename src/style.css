@@ -409,6 +409,7 @@ body {
 
 /* ── Serial port chooser ── */
 #port-dialog {
+  margin: auto;  /* centers the modal, undoing the * reset */
   background: #c8c8c8;
   color: #333;
   border: none;
