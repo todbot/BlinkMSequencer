@@ -52,6 +52,17 @@ found.
 `nsend` and `nrecv` are at most 16. The sketch never prints anything else to
 Serial, since that would break the framing.
 
+## Testing
+
+[`../test/slm_test.py`](../test/slm_test.py) talks to the sketch without
+BlinkM Sequencer. It checks the sketch answers and finds a BlinkM, and can
+set the BlinkM to a color and read it back. Needs `pyserial`.
+
+```
+python3 arduino/test/slm_test.py /dev/cu.usbmodem11101
+python3 arduino/test/slm_test.py /dev/cu.usbmodem11101 255 0 255
+```
+
 ## Tested boards
 
 Tested with a BlinkM:

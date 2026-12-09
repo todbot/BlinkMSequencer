@@ -92,6 +92,7 @@ src-tauri/
   src/serial.rs        # Arduino USB serial transport
   tauri.conf.json      # window, bundle, and installer config
 arduino/SerialLinkM/   # Arduino sketch, USB serial to I2C bridge
+arduino/test/          # slm_test.py, tests SerialLinkM w/o the app
 .github/workflows/
   build.yml            # release builds & codesigning
 ```
