@@ -54,6 +54,10 @@ Serial, since that would break the framing.
 
 ## Tested boards
 
+Tested with a BlinkM:
+
+- Raspberry Pi Pico 2 (`Wire`: BlinkM `d` to GP4, `c` to GP5, 10k pullups on each)
+
 Compile tested only, so far:
 
 - Arduino Uno, Leonardo, Uno R4 WiFi (`Wire1`)
