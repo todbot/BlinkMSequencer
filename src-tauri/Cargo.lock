@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "blinkm-sequencer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hidapi",
  "open",
