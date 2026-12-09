@@ -165,23 +165,32 @@ jobs:
           $sigs | Format-List Path, Status, SignerCertificate
           if ($sigs | Where-Object Status -ne 'Valid') { throw "found unsigned files" }
 
+      # e.g. BlinkMSequencer_0.3.0_universal.dmg -> ..._macos_universal.dmg
+      - name: Collect installers
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          mkdir dist
+          find src-tauri/target -type f -path '*/bundle/*' \
+            \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.deb' \
+               -o -name '*.rpm' -o -name '*.AppImage' \) |
+          while read -r f; do
+            old=$(basename "$f")
+            new=$(echo "$old" | sed -E \
+              "s/^(BlinkMSequencer)[_-]([0-9.]+)(-1\.|_)/\1_\2_${PLATFORM}_/")
+            [ "$new" != "$old" ] || { echo "can't rename $old"; exit 1; }
+            cp "$f" "dist/$new"
+          done
+          ls -l dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: BlinkMSequencer-${{ matrix.name }}
           if-no-files-found: error
-          path: |
-            src-tauri/target/**/bundle/dmg/*.dmg
-            src-tauri/target/**/bundle/nsis/*-setup.exe
-            src-tauri/target/**/bundle/deb/*.deb
-            src-tauri/target/**/bundle/rpm/*.rpm
-            src-tauri/target/**/bundle/appimage/*.AppImage
+          path: dist/*
 
       - name: Upload to release
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          find src-tauri/target -type f -path '*/bundle/*' \
-            \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.deb' \
-               -o -name '*.rpm' -o -name '*.AppImage' \) \
-            -exec gh release upload "$RELEASE_TAG" --clobber {} +
+        run: gh release upload "$RELEASE_TAG" --clobber dist/*
