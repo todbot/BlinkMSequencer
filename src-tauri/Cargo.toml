@@ -1,7 +1,7 @@
 [package]
 name = "blinkm-sequencer"
 version = "0.3.0"
-description = "BlinkM Sequencer for LinkM (USB HID)"
+description = "BlinkM Sequencer for LinkM (USB HID) or Arduino (USB serial)"
 authors = ["Tod Kurt <tod@todbot.com>"]
 repository = "https://github.com/todbot/BlinkMSequencer"
 license = "GPL-3.0-or-later"
@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 hidapi = "2"
+serialport = "4.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

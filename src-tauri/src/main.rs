@@ -4,11 +4,15 @@
 // Prevents additional console window on Windows in release builds
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod blinkm;
 mod linkm;
+mod serial;
 
+use blinkm::{Adapter, BlinkM};
 use linkm::LinkM;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serial::SerialLink;
 use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -30,7 +34,7 @@ type CmdResult<T = ()> = Result<T, String>;
 
 #[derive(Default)]
 struct AppState {
-    lm: LinkM,
+    bm: BlinkM,
     last_sent: Option<(Color, Instant)>,
 }
 
@@ -48,10 +52,10 @@ const UNSET: Color = Color { r: 55, g: 55, b: 55 };
 const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Status {
     connected: bool,
-    #[serde(rename = "devicePresent")]
-    device_present: bool,
+    linkm_present: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -98,50 +102,73 @@ fn parse_script(lines: &[[u8; 5]]) -> Script {
     Script { colors, ticks }
 }
 
-// Run a LinkM operation, telling the UI if the device went away
-fn with_linkm<T>(
+// Run a BlinkM operation, telling the UI if the adapter went away
+fn with_blinkm<T>(
     app: &AppHandle,
-    lm: &mut LinkM,
-    op: impl FnOnce(&mut LinkM) -> CmdResult<T>,
+    bm: &mut BlinkM,
+    op: impl FnOnce(&mut BlinkM) -> CmdResult<T>,
 ) -> CmdResult<T> {
-    let was_connected = lm.is_connected();
-    let result = op(lm);
-    if was_connected && !lm.is_connected() {
-        let _ = app.emit("linkm-status", "disconnected");
+    let was_connected = bm.is_connected();
+    let result = op(bm);
+    if was_connected && !bm.is_connected() {
+        let _ = app.emit("blinkm-status", "disconnected");
     }
     result
 }
 
 fn emit_progress(app: &AppHandle, cur: usize) {
-    let _ = app.emit("linkm-burn-progress", cur);
+    let _ = app.emit("blinkm-burn-progress", cur);
 }
 
 // connect & status enumerate HID devices, so are sync commands to stay on the
 // main thread: hidapi on macOS ties device matching to one thread's run loop
 
-#[tauri::command]
-fn linkm_connect(state: State<SharedState>) -> CmdResult {
+fn connect_adapter(state: &SharedState, adapter: Adapter) -> String {
     let mut st = state.lock().unwrap();
+    st.bm.connect(adapter);
     st.last_sent = None;
-    st.lm.connect()
+    st.bm.adapter_name().unwrap_or_default()
+}
+
+// Returns the adapter name
+#[tauri::command]
+fn blinkm_connect(state: State<SharedState>) -> CmdResult<String> {
+    if let Some(name) = state.lock().unwrap().bm.adapter_name() {
+        return Ok(name);
+    }
+    Ok(connect_adapter(&state, Adapter::LinkM(LinkM::open()?)))
+}
+
+#[tauri::command(async)]
+fn blinkm_serial_ports() -> CmdResult<Vec<serial::PortInfo>> {
+    serial::ports()
+}
+
+// Returns the adapter name. Opening can take seconds, so don't hold the lock
+#[tauri::command(async)]
+fn blinkm_connect_serial(state: State<SharedState>, path: String) -> CmdResult<String> {
+    if let Some(name) = state.lock().unwrap().bm.adapter_name() {
+        return Ok(name);
+    }
+    Ok(connect_adapter(&state, Adapter::Serial(SerialLink::open(&path)?)))
 }
 
 #[tauri::command]
-fn linkm_disconnect(state: State<SharedState>) {
-    state.lock().unwrap().lm.disconnect();
+fn blinkm_disconnect(state: State<SharedState>) {
+    state.lock().unwrap().bm.disconnect();
 }
 
 #[tauri::command]
-fn linkm_status(state: State<SharedState>) -> Status {
+fn blinkm_status(state: State<SharedState>) -> Status {
     Status {
-        connected: state.lock().unwrap().lm.is_connected(),
-        device_present: LinkM::device_present(),
+        connected: state.lock().unwrap().bm.is_connected(),
+        linkm_present: LinkM::present(),
     }
 }
 
 #[tauri::command(async)]
-fn linkm_send_color(app: AppHandle, state: State<SharedState>, color: Color) -> CmdResult {
-    // if LinkM is busy w/ upload or download, just drop the preview color
+fn blinkm_send_color(app: AppHandle, state: State<SharedState>, color: Color) -> CmdResult {
+    // if busy w/ upload or download, just drop the preview color
     let Ok(mut st) = state.try_lock() else {
         return Ok(());
     };
@@ -150,32 +177,32 @@ fn linkm_send_color(app: AppHandle, state: State<SharedState>, color: Color) -> 
             return Ok(());
         }
     }
-    with_linkm(&app, &mut st.lm, |lm| lm.fade_to_rgb(color.r, color.g, color.b))?;
+    with_blinkm(&app, &mut st.bm, |bm| bm.fade_to_rgb(color.r, color.g, color.b))?;
     st.last_sent = Some((color, Instant::now()));
     Ok(())
 }
 
 // Stop current script & set fade speed
 #[tauri::command(async)]
-fn linkm_prepare_preview(app: AppHandle, state: State<SharedState>, ticks: u8) -> CmdResult {
+fn blinkm_prepare_preview(app: AppHandle, state: State<SharedState>, ticks: u8) -> CmdResult {
     {
         let mut st = state.lock().unwrap();
-        if !st.lm.is_connected() {
+        if !st.bm.is_connected() {
             return Ok(());
         }
-        with_linkm(&app, &mut st.lm, |lm| lm.stop_script())?;
+        with_blinkm(&app, &mut st.bm, |bm| bm.stop_script())?;
     }
-    // unlocked, so the first preview color isn't dropped by linkm_send_color
+    // unlocked, so the first preview color isn't dropped by blinkm_send_color
     sleep(Duration::from_millis(40));
     let mut st = state.lock().unwrap();
-    with_linkm(&app, &mut st.lm, |lm| {
-        lm.set_fade_speed(fade_speed_for_ticks(ticks))
+    with_blinkm(&app, &mut st.bm, |bm| {
+        bm.set_fade_speed(fade_speed_for_ticks(ticks))
     })
 }
 
 // Write sequence to BlinkM EEPROM
 #[tauri::command(async)]
-fn linkm_burn(
+fn blinkm_burn(
     app: AppHandle,
     state: State<SharedState>,
     colors: Vec<Color>,
@@ -189,20 +216,20 @@ fn linkm_burn(
     let reps = if repeat { 0 } else { 1 };
 
     let mut st = state.lock().unwrap();
-    with_linkm(&app, &mut st.lm, |lm| {
+    with_blinkm(&app, &mut st.bm, |bm| {
         for (i, &color) in colors.iter().enumerate() {
             let (c, t) = if color == UNSET { (BLACK, 0) } else { (color, ticks) };
-            lm.write_script_line(i as u8, t, c.r, c.g, c.b)?;
+            bm.write_script_line(i as u8, t, c.r, c.g, c.b)?;
             emit_progress(&app, i);
             sleep(EEPROM_WAIT);
         }
-        lm.set_script_length(0, NUM_SLICES, reps)?;
+        bm.set_script_length(0, NUM_SLICES, reps)?;
         sleep(EEPROM_WAIT);
-        lm.set_boot_params(fade_speed, reps)?;
+        bm.set_boot_params(fade_speed, reps)?;
         sleep(EEPROM_WAIT);
-        lm.set_fade_speed(fade_speed)?;
+        bm.set_fade_speed(fade_speed)?;
         sleep(Duration::from_millis(30));
-        lm.play_script(0, reps, 0)?;
+        bm.play_script(0, reps, 0)?;
         emit_progress(&app, colors.len());
         Ok(())
     })
@@ -210,14 +237,14 @@ fn linkm_burn(
 
 // Read sequence from BlinkM EEPROM
 #[tauri::command(async)]
-fn linkm_download(app: AppHandle, state: State<SharedState>) -> CmdResult<Script> {
+fn blinkm_download(app: AppHandle, state: State<SharedState>) -> CmdResult<Script> {
     let mut st = state.lock().unwrap();
-    with_linkm(&app, &mut st.lm, |lm| {
-        lm.stop_script()?;
+    with_blinkm(&app, &mut st.bm, |bm| {
+        bm.stop_script()?;
         sleep(Duration::from_millis(100));
         let mut lines = Vec::new();
         for i in 0..NUM_SLICES {
-            lines.push(lm.read_script_line(i)?);
+            lines.push(bm.read_script_line(i)?);
             emit_progress(&app, lines.len());
             sleep(EEPROM_WAIT);
         }
@@ -269,13 +296,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(SharedState::default())
         .invoke_handler(tauri::generate_handler![
-            linkm_connect,
-            linkm_disconnect,
-            linkm_status,
-            linkm_send_color,
-            linkm_prepare_preview,
-            linkm_burn,
-            linkm_download,
+            blinkm_connect,
+            blinkm_serial_ports,
+            blinkm_connect_serial,
+            blinkm_disconnect,
+            blinkm_status,
+            blinkm_send_color,
+            blinkm_prepare_preview,
+            blinkm_burn,
+            blinkm_download,
             seq_save,
             seq_open,
         ])

@@ -40,7 +40,10 @@ const uploadBtn   = document.getElementById('upload-btn');
 const downloadBtn = document.getElementById('download-btn');
 const openBtn     = document.getElementById('open-btn');
 const saveBtn     = document.getElementById('save-btn');
-const connectBtn  = document.getElementById('connect-btn');
+const linkmBtn    = document.getElementById('connect-linkm-btn');
+const serialBtn   = document.getElementById('connect-serial-btn');
+const portDialog  = document.getElementById('port-dialog');
+const portSelect  = document.getElementById('port-select');
 const loopCheck   = document.getElementById('loop-check');
 const speedSelect = document.getElementById('speed-select');
 const ledEl       = document.getElementById('led');
@@ -148,7 +151,7 @@ function applyColor(r, g, b) {
     setCellBg(cellEl(i), { r, g, b });
   });
   setLedTarget(r, g, b);
-  if (isConnected) window.linkm.sendColor(r, g, b);
+  if (isConnected) window.blinkm.sendColor(r, g, b);
 }
 
 // ── LED preview fade (mirrors ColorPreview.pde's ColorFader) ──────────────────
@@ -178,7 +181,7 @@ function startPlay() {
   playStart = performance.now();
   playBtn.textContent = '■  Stop';
   playBtn.classList.add('playing');
-  window.linkm.preparePreview(duration);
+  window.blinkm.preparePreview(duration);
   scheduleFrame();
 }
 
@@ -217,7 +220,7 @@ function scheduleFrame() {
       colorChooser.sync(c.r, c.g, c.b);
       const isUnset = c.r === DEFAULT_RGB.r && c.g === DEFAULT_RGB.g && c.b === DEFAULT_RGB.b;
       if (isConnected) {
-        window.linkm.sendColor(isUnset ? 0 : c.r, isUnset ? 0 : c.g, isUnset ? 0 : c.b);
+        window.blinkm.sendColor(isUnset ? 0 : c.r, isUnset ? 0 : c.g, isUnset ? 0 : c.b);
       }
     }
 
@@ -237,12 +240,12 @@ function showOverlay(msg, total) {
 }
 
 async function doUpload() {
-  if (!isConnected) { alert('Please connect a LinkM device first.'); return; }
+  if (!isConnected) { alert('Please connect a LinkM or Arduino first.'); return; }
   if (isPlaying) stopPlay();
   showOverlay('Writing sequence to BlinkM\u2026', NUM_SLICES);
   uploadBtn.disabled = true;
 
-  const result = await window.linkm.burn(sliceColors, duration, isLoop);
+  const result = await window.blinkm.burn(sliceColors, duration, isLoop);
 
   overlaySub.textContent = result.ok
     ? 'Done. BlinkM will play this sequence on power-up.'
@@ -252,11 +255,11 @@ async function doUpload() {
 }
 
 async function doDownload() {
-  if (!isConnected) { alert('Please connect a LinkM device first.'); return; }
+  if (!isConnected) { alert('Please connect a LinkM or Arduino first.'); return; }
   showOverlay('Reading sequence from BlinkM\u2026', NUM_SLICES);
   downloadBtn.disabled = true;
 
-  const result = await window.linkm.download();
+  const result = await window.blinkm.download();
 
   if (result.ok) {
     loadColors(result.colors);
@@ -278,12 +281,12 @@ async function doDownload() {
 // duration is in BlinkM ticks (1=3s, 18=30s, 72=120s)
 
 async function doSave() {
-  const result = await window.linkm.save({ version: 1, duration, loop: isLoop, colors: sliceColors });
+  const result = await window.blinkm.save({ version: 1, duration, loop: isLoop, colors: sliceColors });
   if (!result.ok) alert('Save failed: ' + result.error);
 }
 
 async function doOpen() {
-  const result = await window.linkm.open();
+  const result = await window.blinkm.open();
   if (!result.ok) { alert('Open failed: ' + result.error); return; }
   const data = result.value;
   if (!data) return;   // cancelled
@@ -373,27 +376,66 @@ document.addEventListener('keydown', e => {
 
 // ── Connection ────────────────────────────────────────────────────────────────
 
-async function connect() {
-  const r = await window.linkm.connect();
+const connectLabels = new Map([
+  [linkmBtn,  'Connect LinkM'],
+  [serialBtn, 'Connect Arduino'],
+]);
+
+async function connect(btn) {
+  const isSerial = btn === serialBtn;
+  let path;
+  if (isSerial) {
+    path = await choosePort();
+    if (!path) return;
+  }
+  linkmBtn.disabled = serialBtn.disabled = true;
+  if (isSerial) setConnStatus('disconnected', 'Connecting to Arduino\u2026');
+  const r = await (isSerial ? window.blinkm.connectSerial(path) : window.blinkm.connect());
   if (r.ok) {
     isConnected = true;
-    setConnStatus('connected');
-    connectBtn.textContent = 'Disconnect LinkM';
+    setConnStatus('connected', `${r.value} connected`);
+    btn.textContent = 'Disconnect';
+    btn.disabled = false;
   } else {
-    alert('Connect failed: ' + r.error);
+    setDisconnected();
+    alert('Connect failed: ' + r.error +
+      (isSerial ? '\nIs the SerialLinkM sketch loaded on the Arduino?' : ''));
   }
 }
 
-async function disconnect() {
-  await window.linkm.disconnect();
-  isConnected = false;
-  setConnStatus('disconnected');
-  connectBtn.textContent = 'Connect LinkM';
+// Resolves to the chosen port path, or null if cancelled
+async function choosePort() {
+  const r = await window.blinkm.serialPorts();
+  if (!r.ok) { alert('Listing serial ports failed: ' + r.error); return null; }
+  if (!r.value.length) { alert('No USB serial ports found.'); return null; }
+  portSelect.replaceChildren(...r.value.map(p => new Option(p.label, p.path)));
+  portSelect.selectedIndex = 0;
+  portDialog.returnValue = '';   // else Esc reuses the last close's value
+  portDialog.showModal();
+  return new Promise(resolve => portDialog.addEventListener('close', () => {
+    resolve(portDialog.returnValue === 'ok' ? portSelect.value : null);
+  }, { once: true }));
 }
 
-function setConnStatus(state) {
+portSelect.addEventListener('dblclick', () => portDialog.close('ok'));
+
+async function disconnect() {
+  await window.blinkm.disconnect();
+  setDisconnected();
+}
+
+function setDisconnected() {
+  isConnected = false;
+  setConnStatus('disconnected', 'Disconnected');
+  connectLabels.forEach((label, btn) => {
+    btn.textContent = label;
+    btn.disabled = false;
+  });
+}
+
+function setConnStatus(state, text) {
   connStatus.className   = state;
-  connStatus.textContent = state === 'connected' ? 'LinkM connected' : 'No LinkM, Disconnected';
+  connStatus.textContent = text;
 }
 
 // ── Event wiring ──────────────────────────────────────────────────────────────
@@ -414,25 +456,22 @@ downloadBtn.addEventListener('click', doDownload);
 openBtn.addEventListener('click',     doOpen);
 saveBtn.addEventListener('click',     doSave);
 overlayOk.addEventListener('click',   () => overlay.classList.add('hidden'));
-connectBtn.addEventListener('click',  () => { if (isConnected) disconnect(); else connect(); });
+linkmBtn.addEventListener('click',    () => { if (isConnected) disconnect(); else connect(linkmBtn); });
+serialBtn.addEventListener('click',   () => { if (isConnected) disconnect(); else connect(serialBtn); });
 
 loopCheck.addEventListener('change', () => { isLoop = loopCheck.checked; });
 
 speedSelect.addEventListener('change', () => {
   duration = parseInt(speedSelect.value, 10);
-  if (isConnected) window.linkm.preparePreview(duration);
+  if (isConnected) window.blinkm.preparePreview(duration);
 });
 
 // Push events from Rust (only 'disconnected' — fired when device errors/unplugs)
-window.linkm.onStatus(state => {
-  if (state === 'disconnected') {
-    isConnected = false;
-    setConnStatus('disconnected');
-    connectBtn.textContent = 'Connect LinkM';
-  }
+window.blinkm.onStatus(state => {
+  if (state === 'disconnected') setDisconnected();
 });
 
-window.linkm.onBurnProgress(cur => {
+window.blinkm.onBurnProgress(cur => {
   overlayProg.value = cur;
 });
 
@@ -441,11 +480,12 @@ window.linkm.onBurnProgress(cur => {
 colorChooser = initColorChooser((r, g, b) => applyColor(r, g, b));
 colorChooser.sync(DEFAULT_RGB.r, DEFAULT_RGB.g, DEFAULT_RGB.b);
 buildTimeline();
-window.linkm.appVersion().then(v => {
+window.blinkm.appVersion().then(v => {
   document.getElementById('app-version').textContent = `version ${v} \u00a9 ThingM Corporation`;
 });
 
-// Auto-connect if a LinkM is already plugged in at launch
-window.linkm.status().then(({ devicePresent }) => {
-  if (devicePresent) connect();
+// Auto-connect if a LinkM is already plugged in at launch. Not serial, since
+// opening a port resets some Arduinos
+window.blinkm.status().then(({ linkmPresent }) => {
+  if (linkmPresent) connect(linkmBtn);
 });

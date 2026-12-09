@@ -6,7 +6,8 @@ time, and burn it to the BlinkM's EEPROM so it plays back automatically on
 power-up.
 
 Connects to a BlinkM via a [LinkM](https://thingm.com/products/linkm/) USB HID
-adapter. No Arduino or serial port required.
+adapter, or via most any Arduino running the included
+[SerialLinkM](arduino/SerialLinkM) sketch.
 
 ![BlinkM Sequencer screenshot](docs/screenshot.png)
 
@@ -41,12 +42,18 @@ Download the latest from the
 - **Linux**: the `.deb` and `.rpm` install a udev rule for LinkM. If using the
   AppImage, copy [60-linkm.rules](src-tauri/linux/60-linkm.rules) to
   `/etc/udev/rules.d/`. Either way, re-plug the LinkM afterwards.
+  To use an Arduino, add yourself to the `dialout` group
+  (`sudo usermod -aG dialout $USER`), then log out and back in.
 
 ### Requirements
 
 - A [BlinkM](https://thingm.com/products/blinkm/) RGB LED
-- A [LinkM](https://thingm.com/products/linkm/) USB HID host adapter
-  (VID `0x20A0`, PID `0x4110`)
+- One of:
+  - A [LinkM](https://thingm.com/products/linkm/) USB HID host adapter
+    (VID `0x20A0`, PID `0x4110`)
+  - An Arduino with I2C and USB serial, running
+    [SerialLinkM](arduino/SerialLinkM). Click **Connect Arduino** and pick
+    its serial port
 
 ---
 
@@ -77,11 +84,14 @@ src/                   # UI, plain HTML/CSS/JS with no build step
   style.css
   renderer.js          # all UI logic
   color-chooser.js     # swatch / HSB / RGB color picker
-  linkm-bridge.js      # window.linkm.* API, wraps the Rust commands
+  blinkm-bridge.js     # window.blinkm.* API, wraps the Rust commands
 src-tauri/
   src/main.rs          # app entry point & Tauri commands
-  src/linkm.rs         # LinkM USB HID driver + BlinkM I2C commands
+  src/blinkm.rs        # BlinkM I2C commands, over either adapter
+  src/linkm.rs         # LinkM USB HID transport
+  src/serial.rs        # Arduino USB serial transport
   tauri.conf.json      # window, bundle, and installer config
+arduino/SerialLinkM/   # Arduino sketch, USB serial to I2C bridge
 .github/workflows/
   build.yml            # release builds & codesigning
 ```
@@ -125,6 +135,10 @@ buf[5..16] = payload (zero-padded)
 The LinkM forwards the payload as an I2C transaction to the BlinkM (default
 address `0x09`). Protocol details sourced from `linkm-lib.c` and `hiddata.c`
 in the [LinkM host library](https://github.com/todbot/linkm).
+
+The Arduino sketch speaks the same packet over USB serial at 115200 baud,
+without the report ID and padding, and replies to every packet. See the
+[SerialLinkM README](arduino/SerialLinkM/README.md).
 
 ---
 

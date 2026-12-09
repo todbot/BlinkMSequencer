@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## BlinkM Sequencer (Tauri)
 
 A Tauri v2 desktop app for sequencing BlinkM LED colors via a LinkM USB HID
-adapter. Single track, single BlinkM. Replaced an earlier Electron version
+adapter, or an Arduino running `arduino/SerialLinkM` on USB serial. Single track, single BlinkM. Replaced an earlier Electron version
 (see git history), which replaced the Processing (Java) original. The user does
 git commits manually. See `README.md` for file layout and
 `docs/making-releases.md` for the release process.
@@ -33,6 +33,16 @@ Sourced from `~/projects/blinkm/linkM/c_host/linkm-lib.c` and `hiddata.c` — al
   - `buf[4]` = number of bytes to receive
   - `buf[5..16]` = payload
 
+### Serial (Arduino) Protocol
+
+Same packet as the HID report minus the report ID and padding, at 115200.
+Details in `arduino/SerialLinkM/README.md`.
+
+- Host: `[0xDA, cmd, nsend, nrecv, payload...]`
+- Arduino always replies `[0xDA, status, data[nrecv]]`, even for writes
+- cmd 1 = I2CTRANS, cmd 100 = VERSIONGET (replies `'B','M','C',ver,bus`,
+  used to check the chosen port is running the sketch)
+
 ### BlinkM I2C Commands (default addr 0x09)
 
 | Command | Byte | Args |
@@ -59,16 +69,22 @@ Sourced from `~/projects/blinkm/linkM/c_host/linkm-lib.c` and `hiddata.c` — al
 - **EEPROM write cycle**: wait 50ms between `write_script_line` calls during burn, and between subsequent burn commands (`set_script_length`, `set_boot_params`, etc.)
 - **HID write rate**: sending `fade_to_rgb` faster than ~33Hz crashes the LinkM firmware. Rate-limit to `MIN_SEND_TIME` (30ms) and deduplicate by color in `main.rs`.
 - **Playback sendColor**: only send when the playhead crosses a new slice index (not every animation frame). This caps hardware writes to 48 per playback cycle regardless of frame rate.
-- **No background polling**: do not poll for device presence. Check only on startup (`linkm_status`) and when the Connect button is pressed.
+- **No background polling**: do not poll for device presence. Check only on startup (`blinkm_status`) and when a Connect button is pressed.
+- **Serial ports are only opened when the user picks one** via Connect Arduino, never at startup or to search: opening a port resets Uno-style boards (connect waits up to 2.5s for that). Listing ports doesn't open them.
 
 ### Architecture Notes
 
 - `src/` is plain JS with no bundler, so uses `withGlobalTauri`. CSP is set in
   `tauri.conf.json`
-- All HID goes through `LinkM` in `linkm.rs`, held in a Mutex in Tauri state
-- Rust commands return `Result`. `linkm-bridge.js` turns those into the
+- BlinkM commands are in `blinkm.rs`, sent over an `Adapter`: `LinkM`
+  (`linkm.rs`, HID) or `SerialLink` (`serial.rs`). `BlinkM` is held in a Mutex
+  in Tauri state
+- `blinkm_connect` (LinkM) is sync, as hidapi on macOS needs the main thread.
+  `blinkm_connect_serial` is async and opens the port without holding the lock
+- Rust commands return `Result`. `blinkm-bridge.js` turns those into the
   `{ ok, error }` objects `renderer.js` expects
-- HID transport errors drop the device and emit `linkm-status`, I2C errors don't
+- Transport errors (`TxError::Io`) drop the adapter and emit `blinkm-status`,
+  I2C errors (`TxError::Status`) don't
 - Cut/copy/paste/undo is a JS keydown handler, not menu accelerators, so that
   text fields keep normal copy & paste
 - Playback uses `requestAnimationFrame` + elapsed time (no drift)
